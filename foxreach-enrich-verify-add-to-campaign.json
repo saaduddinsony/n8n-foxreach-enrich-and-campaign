@@ -1,0 +1,648 @@
+{
+  "name": "FoxReach: enrich or import leads, verify, add to campaign",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## FoxReach: enrich or import, verify, add to a campaign\n\nOfficial API (checked against https://www.foxreach.io/docs/llms.txt and n8n-nodes-foxreach 0.13.0):\n- POST /api/v1/leads/import \u2014 up to 1,000 leads, X-API-Key header\n- POST /api/v1/leads/bulk/verify \u2014 up to 10,000 leads, spends verification credits ($2.50 / 1,000; one credit per good or bad verdict, not for unknown/error)\n- POST /api/v1/campaigns/{id}/leads \u2014 add lead IDs; bounced or unsubscribed leads are not queued to send\n- Lead Finder Reveal List Emails spends reveal credits ($9.50 / 500)\n\nThis workflow does **not** start the campaign. Review verified leads first.\nRate limit: 100 requests/minute.\nInstall: Settings \u2192 Community Nodes \u2192 n8n-nodes-foxreach (0.13.0+).",
+        "height": 520,
+        "width": 420,
+        "color": 5
+      },
+      "id": "note-overview",
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "campaign",
+              "name": "campaignId",
+              "value": "cmp_YOUR_CAMPAIGN_ID",
+              "type": "string"
+            },
+            {
+              "id": "tag",
+              "name": "importTag",
+              "value": "n8n-import",
+              "type": "string"
+            },
+            {
+              "id": "list",
+              "name": "leadFinderListId",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "mode",
+              "name": "sourceMode",
+              "value": "csv",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "config",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        280,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-list",
+              "leftValue": "={{ $json.leadFinderListId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-list",
+      "name": "Lead Finder list ID set?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        520,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "leadFinder",
+        "operation": "getCredits"
+      },
+      "id": "get-lead-finder-credits",
+      "name": "Get Lead Finder credits",
+      "type": "n8n-nodes-foxreach.foxReach",
+      "typeVersion": 1,
+      "position": [
+        780,
+        200
+      ],
+      "credentials": {
+        "foxReachApi": {
+          "id": "REPLACE_WITH_YOUR_FOXREACH_CREDENTIAL_ID",
+          "name": "FoxReach API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "leadFinder",
+        "operation": "revealList",
+        "listId": "={{ $('Config').item.json.leadFinderListId }}"
+      },
+      "id": "reveal-list-emails",
+      "name": "Reveal list emails",
+      "type": "n8n-nodes-foxreach.foxReach",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        200
+      ],
+      "credentials": {
+        "foxReachApi": {
+          "id": "REPLACE_WITH_YOUR_FOXREACH_CREDENTIAL_ID",
+          "name": "FoxReach API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "leadFinder",
+        "operation": "addListToLeads",
+        "listId": "={{ $('Config').item.json.leadFinderListId }}"
+      },
+      "id": "add-list-to-workspace-leads",
+      "name": "Add list to workspace leads",
+      "type": "n8n-nodes-foxreach.foxReach",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        200
+      ],
+      "credentials": {
+        "foxReachApi": {
+          "id": "REPLACE_WITH_YOUR_FOXREACH_CREDENTIAL_ID",
+          "name": "FoxReach API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sample rows for a first test only. Replace this node with a Google Sheet, CSV, or webhook\n// that outputs items with at least an email field (firstName, lastName, company, title optional).\nconst tag = $('Config').first().json.importTag;\nconst sample = [\n  { email: 'alex@example.com', firstName: 'Alex', company: 'Example', title: 'Head of Growth' },\n  { email: 'sam@example.com', firstName: 'Sam', company: 'Example', title: 'RevOps' },\n];\nreturn sample.map((row) => ({ json: { ...row, tags: [tag] } }));\n"
+      },
+      "id": "sample-leads",
+      "name": "Sample or imported leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const tag = $('Config').first().json.importTag;\nconst leads = items.map((item) => {\n  const j = item.json;\n  const email = String(j.email || j.Email || '').trim();\n  const tags = Array.isArray(j.tags) ? j.tags : [];\n  if (tag && !tags.includes(tag)) tags.push(tag);\n  return {\n    email,\n    firstName: j.firstName || j.first_name || j.FirstName || '',\n    lastName: j.lastName || j.last_name || j.LastName || '',\n    company: j.company || j.Company || '',\n    title: j.title || j.Title || '',\n    tags,\n  };\n}).filter((lead) => lead.email);\nif (!leads.length) {\n  throw new Error('No email addresses found. Map your sheet or webhook fields onto email.');\n}\nif (leads.length > 1000) {\n  throw new Error('Bulk import accepts at most 1000 leads per call (FoxReach API). Split the list and loop.');\n}\nreturn [{ json: { leads, count: leads.length } }];\n"
+      },
+      "id": "shape-leads",
+      "name": "Shape leads for bulk import",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "lead",
+        "operation": "bulkImport",
+        "leadsJson": "={{ $json.leads }}",
+        "restoreSoftDeleted": true
+      },
+      "id": "bulk-import-leads",
+      "name": "Bulk import leads",
+      "type": "n8n-nodes-foxreach.foxReach",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        600
+      ],
+      "credentials": {
+        "foxReachApi": {
+          "id": "REPLACE_WITH_YOUR_FOXREACH_CREDENTIAL_ID",
+          "name": "FoxReach API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "verification",
+        "operation": "getCredits"
+      },
+      "id": "get-verification-credits",
+      "name": "Get verification credits",
+      "type": "n8n-nodes-foxreach.foxReach",
+      "typeVersion": 1,
+      "position": [
+        1600,
+        400
+      ],
+      "credentials": {
+        "foxReachApi": {
+          "id": "REPLACE_WITH_YOUR_FOXREACH_CREDENTIAL_ID",
+          "name": "FoxReach API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "lead",
+        "operation": "bulkVerify",
+        "selectBy": "filter",
+        "filterTags": "={{ $('Config').item.json.importTag }}",
+        "filterStatus": "active"
+      },
+      "id": "verify-imported-leads",
+      "name": "Verify imported leads",
+      "type": "n8n-nodes-foxreach.foxReach",
+      "typeVersion": 1,
+      "position": [
+        1860,
+        400
+      ],
+      "credentials": {
+        "foxReachApi": {
+          "id": "REPLACE_WITH_YOUR_FOXREACH_CREDENTIAL_ID",
+          "name": "FoxReach API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "wait-job",
+      "name": "Wait 30s for verification job",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2120,
+        400
+      ],
+      "webhookId": "replace-on-import"
+    },
+    {
+      "parameters": {
+        "resource": "job",
+        "operation": "get",
+        "jobId": "={{ $('Verify imported leads').item.json.id || $('Verify imported leads').item.json.data.id }}"
+      },
+      "id": "get-verification-job",
+      "name": "Get verification job",
+      "type": "n8n-nodes-foxreach.foxReach",
+      "typeVersion": 1,
+      "position": [
+        2380,
+        400
+      ],
+      "credentials": {
+        "foxReachApi": {
+          "id": "REPLACE_WITH_YOUR_FOXREACH_CREDENTIAL_ID",
+          "name": "FoxReach API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "done",
+              "leftValue": "={{ $json.status || $json.data.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-job-done",
+      "name": "Verification job completed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "lead",
+        "operation": "getAll",
+        "returnAll": true,
+        "tags": "={{ $('Config').item.json.importTag }}",
+        "status": "active"
+      },
+      "id": "get-tagged-leads",
+      "name": "Get tagged leads",
+      "type": "n8n-nodes-foxreach.foxReach",
+      "typeVersion": 1,
+      "position": [
+        2940,
+        280
+      ],
+      "credentials": {
+        "foxReachApi": {
+          "id": "REPLACE_WITH_YOUR_FOXREACH_CREDENTIAL_ID",
+          "name": "FoxReach API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const campaignId = $('Config').first().json.campaignId;\nif (!campaignId || campaignId.startsWith('cmp_YOUR')) {\n  throw new Error('Set campaignId in the Config node to a real campaign ID before adding leads.');\n}\nreturn items\n  .map((item) => item.json)\n  .flatMap((row) => (Array.isArray(row.data) ? row.data : [row]))\n  .filter((lead) => lead && lead.id)\n  .map((lead) => ({ json: { leadId: lead.id, email: lead.email, campaignId } }));\n"
+      },
+      "id": "collect-ids",
+      "name": "Collect lead IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3200,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "campaign",
+        "operation": "addLead",
+        "campaignId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.campaignId }}"
+        },
+        "leadId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.leadId }}"
+        }
+      },
+      "id": "add-lead-to-campaign",
+      "name": "Add lead to campaign",
+      "type": "n8n-nodes-foxreach.foxReach",
+      "typeVersion": 1,
+      "position": [
+        3460,
+        280
+      ],
+      "credentials": {
+        "foxReachApi": {
+          "id": "REPLACE_WITH_YOUR_FOXREACH_CREDENTIAL_ID",
+          "name": "FoxReach API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const addResults = items.map((i) => i.json);\nreturn [{\n  json: {\n    message: 'Leads were added to the campaign if the IDs were valid. The campaign was not started. Review verification results and start it in FoxReach when you are ready.',\n    addedCalls: addResults.length,\n    verifyJob: $('Get verification job').first().json,\n    importResult: $('Bulk import leads').isExecuted ? $('Bulk import leads').first().json : null,\n  }\n}];\n"
+      },
+      "id": "summary",
+      "name": "Summary (campaign not started)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3720,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const job = $json.data || $json;\nreturn [{ json: {\n  message: 'Verification job is not completed yet. Wait longer, or (better) start a second workflow from the FoxReach Trigger event Verification Completed, then add the tagged leads to the campaign.',\n  status: job.status || null,\n  jobId: job.id || null,\n} }];\n"
+      },
+      "id": "job-pending",
+      "name": "Job still running",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2940,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "content": "CSV / sheet path: leave Lead Finder list ID empty in Config, replace \u201cSample or imported leads\u201d with your source, then run.\n\nLead Finder path: put people in a FoxReach list, paste the list ID in Config, then run. Reveal List Emails spends reveal credits.\n\nSet campaignId to a real campaign. Do not auto-start sending from this template.",
+        "height": 280,
+        "width": 380,
+        "color": 6
+      },
+      "id": "note-paths",
+      "name": "How to choose a path",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Lead Finder list ID set?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Finder list ID set?": {
+      "main": [
+        [
+          {
+            "node": "Get Lead Finder credits",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sample or imported leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Lead Finder credits": {
+      "main": [
+        [
+          {
+            "node": "Reveal list emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reveal list emails": {
+      "main": [
+        [
+          {
+            "node": "Add list to workspace leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add list to workspace leads": {
+      "main": [
+        [
+          {
+            "node": "Get verification credits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample or imported leads": {
+      "main": [
+        [
+          {
+            "node": "Shape leads for bulk import",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape leads for bulk import": {
+      "main": [
+        [
+          {
+            "node": "Bulk import leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bulk import leads": {
+      "main": [
+        [
+          {
+            "node": "Get verification credits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get verification credits": {
+      "main": [
+        [
+          {
+            "node": "Verify imported leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify imported leads": {
+      "main": [
+        [
+          {
+            "node": "Wait 30s for verification job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 30s for verification job": {
+      "main": [
+        [
+          {
+            "node": "Get verification job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get verification job": {
+      "main": [
+        [
+          {
+            "node": "Verification job completed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verification job completed?": {
+      "main": [
+        [
+          {
+            "node": "Get tagged leads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Job still running",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get tagged leads": {
+      "main": [
+        [
+          {
+            "node": "Collect lead IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect lead IDs": {
+      "main": [
+        [
+          {
+            "node": "Add lead to campaign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add lead to campaign": {
+      "main": [
+        [
+          {
+            "node": "Summary (campaign not started)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
